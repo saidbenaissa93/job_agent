@@ -93,3 +93,10 @@ job-agent/
 **Interface** : Streamlit
 
 **Automatisation / CI** : GitHub Actions (cron, cache de dépendances)
+
+## 👥 Auteurs
+
+Projet réalisé en collaboration par :
+
+- [Saïd Benaissa](https://github.com/saidbenaissa93)
+- [Mehdi Aït-Mesbah](https://github.com/mehdiaitmesbah)
