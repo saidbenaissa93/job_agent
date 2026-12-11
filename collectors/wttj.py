@@ -1,9 +1,11 @@
-import os
 import re
 import time
 from urllib.parse import urlparse
+
 from playwright.sync_api import sync_playwright
+
 from collectors.base import JobOffer
+from config import PROFILE
 from processing.filters import passes_hard_filters
 
 BASE_URL = "https://www.welcometothejungle.com"
@@ -19,38 +21,12 @@ document.querySelectorAll('#axeptio_overlay, .axeptio_widget, iframe, [id*="axep
 document.body.style.overflow = 'auto';
 """
 
-PROFILE = {
-    "job_titles": [
-        "Data Engineer",
-        "Ingénieur Data",
-        "Data Analyst",
-        "Analyste Data",
-        "Data Scientist",
-        "Développeur BI",
-        "Ingénieur BI",
-        "Consultant Data",
-        "ETL Developer",
-        "Développeur ETL",
-        "AI Engineer",
-        "Ingénieur IA",
-    ]
-}
-
 
 def _remove_overlays(page):
     try:
         page.evaluate(OVERLAY_JS)
     except Exception:
         pass
-
-
-def _detect_contract(text: str) -> str:
-    m = re.search(r"\b(CDI|CDD)\b", text)
-    if m:
-        return m.group(1)
-    if re.search(r"\b(stage|alternance|apprentissage|freelance|int[eé]rim)\b", text, re.IGNORECASE):
-        return "AUTRE"
-    return "CDI"
 
 
 def _parse_job_url(url: str):
@@ -62,7 +38,11 @@ def _parse_job_url(url: str):
 
 def _run_search_flow(page, query: str, location: str) -> bool:
     try:
-        page.goto(f"{BASE_URL}/fr/get-started/job-title", wait_until="domcontentloaded", timeout=25000)
+        page.goto(
+            f"{BASE_URL}/fr/get-started/job-title",
+            wait_until="domcontentloaded",
+            timeout=25000,
+        )
         page.wait_for_timeout(2000)
         _remove_overlays(page)
 
@@ -70,9 +50,13 @@ def _run_search_flow(page, query: str, location: str) -> bool:
         print(f"   → 1/3 Saisie du poste : '{query}'")
 
         # Clic sur le composant réactif de saisie
-        input_target = page.locator("input, [contenteditable='true'], [role='combobox']").first
+        input_target = page.locator(
+            "input, [contenteditable='true'], [role='combobox']"
+        ).first
         if not input_target.is_visible():
-            placeholder = page.get_by_text("Product Designer, Développeur Full-stack...").first
+            placeholder = page.get_by_text(
+                "Product Designer, Développeur Full-stack..."
+            ).first
             if placeholder.count() > 0:
                 placeholder.click()
             else:
@@ -99,7 +83,7 @@ def _run_search_flow(page, query: str, location: str) -> bool:
         try:
             page.wait_for_selector("text=Débutant. 0-1 an", timeout=5000)
             print("   → 2/3 Sélection du niveau d'expérience...")
-            
+
             btn_0_1 = page.get_by_text("Débutant. 0-1 an").first
             if btn_0_1.count() > 0:
                 btn_0_1.click()
@@ -120,8 +104,10 @@ def _run_search_flow(page, query: str, location: str) -> bool:
         # 3/3 Localisation
         try:
             print(f"   → 3/3 Saisie de la localisation : '{location}'")
-            
-            loc_input = page.locator("input, [contenteditable='true'], [role='combobox']").first
+
+            loc_input = page.locator(
+                "input, [contenteditable='true'], [role='combobox']"
+            ).first
             loc_input.click(force=True)
 
             page.wait_for_timeout(300)
@@ -168,8 +154,10 @@ def _run_search_flow(page, query: str, location: str) -> bool:
             if opt_24h.count() > 0:
                 opt_24h.click()
             else:
-                page.locator("text=24h, text=24 heures, text=Dernières 24h").first.click()
-                
+                page.locator(
+                    "text=24h, text=24 heures, text=Dernières 24h"
+                ).first.click()
+
             page.wait_for_timeout(2000)
             print("   ✓ Filtre 24h appliqué avec succès.")
         except Exception as e:
@@ -203,7 +191,9 @@ def _collect_cards(page) -> list[dict]:
             if not link or "/get-started" in link:
                 continue
 
-            full_url = (link if link.startswith("http") else BASE_URL + link).split("?")[0]
+            full_url = (link if link.startswith("http") else BASE_URL + link).split(
+                "?"
+            )[0]
             if full_url in seen_urls:
                 continue
 
@@ -214,7 +204,13 @@ def _collect_cards(page) -> list[dict]:
             lines = [l.strip() for l in raw_text.split("\n") if l.strip()]
             title = lines[0] if lines else ""
 
-            if len(title) < 3 or title.lower() in ["voir plus", "suivant", "précédent", "postuler", "en savoir plus"]:
+            if len(title) < 3 or title.lower() in [
+                "voir plus",
+                "suivant",
+                "précédent",
+                "postuler",
+                "en savoir plus",
+            ]:
                 continue
 
             seen_urls.add(full_url)
@@ -222,13 +218,21 @@ def _collect_cards(page) -> list[dict]:
             company = match.group(1).replace("-", " ").title() if match else "N/A"
             slug, city = _parse_job_url(full_url)
 
-            cards.append({
-                "id": f"wttj_{slug}",
-                "title": title,
-                "company": company,
-                "url": full_url,
-                "location": city,
-            })
+            if not full_url.startswith(BASE_URL + "/"):
+                continue
+            contract = re.search(r"\b(CDI|CDD)\b", raw_text.upper())
+            if not contract:
+                continue
+            cards.append(
+                {
+                    "contract": contract.group(1),
+                    "id": f"wttj_{slug}",
+                    "title": title,
+                    "company": company,
+                    "url": full_url,
+                    "location": city,
+                }
+            )
         except Exception:
             continue
 
@@ -251,14 +255,16 @@ def _get_description(page, url: str) -> str:
         return ""
 
 
-def fetch_offers_for_keyword(browser, keyword: str, location: str = "France") -> list[JobOffer]:
+def fetch_offers_for_keyword(
+    browser, keyword: str, location: str = "France"
+) -> list[JobOffer]:
     offers = []
 
     context = browser.new_context(
         viewport={"width": 1280, "height": 900},
         user_agent=USER_AGENT,
         locale="fr-FR",
-        timezone_id="Europe/Paris"
+        timezone_id="Europe/Paris",
     )
     page = context.new_page()
 
@@ -274,7 +280,7 @@ def fetch_offers_for_keyword(browser, keyword: str, location: str = "France") ->
         candidates = []
         for c in cards:
             raw = {
-                "typeContrat": "CDI",
+                "typeContrat": c["contract"],
                 "intitule": c["title"],
                 "description": "",
                 "secteurActiviteLibelle": "",
@@ -299,28 +305,32 @@ def fetch_offers_for_keyword(browser, keyword: str, location: str = "France") ->
                 continue
 
             raw_full = {
-                "typeContrat": _detect_contract(description),
+                "typeContrat": c["contract"],
                 "intitule": c["title"],
                 "description": description,
                 "secteurActiviteLibelle": "",
                 "entreprise": {"nom": c["company"]},
             }
             if not passes_hard_filters(raw_full, debug=True):
-                print(f"  ✗ Filtrée (critères complets) : {c['title']} — {c['company']}")
+                print(
+                    f"  ✗ Filtrée (critères complets) : {c['title']} — {c['company']}"
+                )
                 continue
 
             print(f"  ✓ Retenue : {c['title']} — {c['company']}")
-            offers.append(JobOffer(
-                id=c["id"],
-                title=c["title"],
-                company=c["company"],
-                description=description[:2000],
-                url=c["url"],
-                location=c["location"],
-                source="wttj",
-                posted_date="dernières 24h",
-                raw_data={},
-            ))
+            offers.append(
+                JobOffer(
+                    id=c["id"],
+                    title=c["title"],
+                    company=c["company"],
+                    description=description[:2000],
+                    url=c["url"],
+                    location=c["location"],
+                    source="wttj",
+                    posted_date="",
+                    raw_data={},
+                )
+            )
 
     except Exception as e:
         print(f"  ⚠️ WTTJ '{keyword}' en échec : {str(e)[:120]}")
@@ -330,15 +340,15 @@ def fetch_offers_for_keyword(browser, keyword: str, location: str = "France") ->
     return offers
 
 
-def fetch_offers_batch(keywords: list[str], location: str = "France",
-                        headless: bool = False, slow_mo: int = 200) -> dict[str, list[JobOffer]]:
+def fetch_offers_batch(
+    keywords: list[str],
+    location: str = "France",
+    headless: bool = False,
+    slow_mo: int = 200,
+) -> dict[str, list[JobOffer]]:
     results = {}
     with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=headless,
-            slow_mo=slow_mo,
-            args=["--disable-blink-features=AutomationControlled"]
-        )
+        browser = p.chromium.launch(headless=headless, slow_mo=slow_mo)
         for keyword in keywords:
             try:
                 results[keyword] = fetch_offers_for_keyword(browser, keyword, location)
@@ -355,8 +365,10 @@ def fetch_offers_batch(keywords: list[str], location: str = "France",
 if __name__ == "__main__":
     print("🚀 Démarrage du tunnel WTTJ (Mode visible)...")
     keywords_to_search = PROFILE.get("job_titles", ["Data Engineer"])
-    
-    res = fetch_offers_batch(keywords_to_search, location="France", headless=False, slow_mo=200)
+
+    res = fetch_offers_batch(
+        keywords_to_search, location="France", headless=False, slow_mo=200
+    )
 
     for kw, offers in res.items():
         print(f"\nRÉSULTATS pour '{kw}' : {len(offers)} offre(s) retenue(s)")

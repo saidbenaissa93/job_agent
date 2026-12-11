@@ -1,7 +1,10 @@
 import os
+from pathlib import Path
+
 from dotenv import load_dotenv
 
-load_dotenv()
+ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env")
 
 PROFILE = {
     "job_titles": [
@@ -18,28 +21,52 @@ PROFILE = {
         "AI Engineer",
         "Ingénieur IA",
     ],
-    "keywords": ["Python", "SQL", "Machine Learning", "ETL"],
-    "location": "France",
-    "remote": True,
-    "seniority": "junior",
-    "excluded_keywords": ["stage", "stagiaire", "apprenti", "apprentie", "apprentissage", "alternance", "alternant", "thèse", "doctorat", "doctorant", "doctorante"],
+    "excluded_keywords": [
+        "stage",
+        "stagiaire",
+        "apprenti",
+        "apprentie",
+        "apprentissage",
+        "alternance",
+        "alternant",
+        "thèse",
+        "doctorat",
+        "doctorant",
+        "doctorante",
+    ],
     "contract_types": ["CDI", "CDD"],
-    "require_no_experience": True,
-    "excluded_sectors": ["banque", "assurance", "bancaire", "assurances", "services financiers"],
+    "excluded_sectors": [
+        "banque",
+        "assurance",
+        "bancaire",
+        "assurances",
+        "services financiers",
+    ],
 }
 
-CV_TEXT = """
-Data Engineer Junior. Master 2 Ingénierie, Mathématiques et Biostatistique
-(Université Paris Cité). Stage Data Analyst/Data Engineer chez Danone :
-conception et déploiement de pipelines multi-régions sur Databricks
-(Europe, Amériques, Asie), modélisation de tables analytics, dashboards
-de monitoring, application Streamlit end-to-end avec CI/CD, assistant IA
-(Genie Space) intégré à Databricks. Compétences : PySpark, SQL, Python
-(pandas, scikit-learn, PyTorch), R, Databricks, Delta Lake, Unity Catalog,
-Power BI. Formation en analyse de survie, deep learning, machine learning,
-statistique, séries temporelles, SQL et Big Data. Certifications Databricks
-(Fundamentals, Generative AI Fundamentals, AI Agent Fundamentals).
-"""
-
+PROFILES = {
+    "science": (
+        "Data Scientist",
+        ["Python", "SQL", "R", "machine learning", "scikit-learn", "statistiques"],
+    ),
+    "engineering": (
+        "Data Engineer",
+        ["SQL", "Python", "ETL", "Spark", "dbt", "Databricks"],
+    ),
+    "analytics": (
+        "Data Analyst",
+        ["SQL", "Power BI", "Excel", "Python", "KPI", "Tableau"],
+    ),
+}
+DEFAULT = os.getenv("JOB_PROFILE", "science")
+if DEFAULT not in PROFILES:
+    raise ValueError("JOB_PROFILE attendu : science, engineering ou analytics")
 FRANCE_TRAVAIL_CLIENT_ID = os.getenv("FT_CLIENT_ID")
 FRANCE_TRAVAIL_CLIENT_SECRET = os.getenv("FT_CLIENT_SECRET")
+
+
+def profile_text(key, personal=False):
+    role, skills = PROFILES[key]
+    if personal and os.getenv("JOB_CV"):
+        return (ROOT / os.environ["JOB_CV"]).read_text(encoding="utf-8").strip()
+    return f"{role} junior. " + ", ".join(skills)
