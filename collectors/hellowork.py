@@ -1,9 +1,10 @@
-import os
 import re
+from urllib.parse import quote
+
 import requests
 from bs4 import BeautifulSoup
-from urllib.parse import quote
 from playwright.sync_api import sync_playwright
+
 from collectors.base import JobOffer
 from processing.filters import passes_hard_filters
 from processing.recency import is_recent_indeed_text
@@ -45,7 +46,11 @@ def _extract_job_content_fast(soup: BeautifulSoup) -> str:
         if not summary:
             continue
         summary_text = summary.get_text(strip=True).lower()
-        if "profil recherche" in summary_text or "missions du poste" in summary_text or "profil recherché" in summary_text:
+        if (
+            "profil recherche" in summary_text
+            or "missions du poste" in summary_text
+            or "profil recherché" in summary_text
+        ):
             parts.append(details.get_text(separator=" ", strip=True))
 
     return " ".join(parts).strip()
@@ -82,11 +87,6 @@ def _get_full_description(page, url: str) -> str:
             if cookie_button:
                 cookie_button.click()
                 page.wait_for_timeout(500)
-            else:
-                accept_button = page.query_selector("text=Tout accepter")
-                if accept_button:
-                    accept_button.click()
-                    page.wait_for_timeout(500)
         except Exception:
             pass
 
@@ -149,11 +149,19 @@ def fetch_offers_for_keyword(page, keyword: str, max_hours: int = 48) -> list[Jo
         card_text = card.inner_text()
 
         # Sélecteurs robustes ciblant les cartes HelloWork modernes
-        link_el = card.query_selector('a[data-cy="offerTitle"]') or card.query_selector('a[href*="/emplois/"]') or card.query_selector('a[href*="/emploi/"]')
-        title_el = card.query_selector('a[data-cy="offerTitle"] h3') or card.query_selector('h3')
-        company_el = card.query_selector('[data-cy="companyName"]') or card.query_selector('a[data-cy="offerTitle"] h3 p:nth-child(2)')
+        link_el = (
+            card.query_selector('a[data-cy="offerTitle"]')
+            or card.query_selector('a[href*="/emplois/"]')
+            or card.query_selector('a[href*="/emploi/"]')
+        )
+        title_el = card.query_selector(
+            'a[data-cy="offerTitle"] h3'
+        ) or card.query_selector("h3")
+        company_el = card.query_selector(
+            '[data-cy="companyName"]'
+        ) or card.query_selector('a[data-cy="offerTitle"] h3 p:nth-child(2)')
         location_el = card.query_selector('[data-cy="localisationCard"]')
-        date_el = card.query_selector('.typo-s.text-grey-500.pl-1.pt-1')
+        date_el = card.query_selector(".typo-s.text-grey-500.pl-1.pt-1")
 
         if not title_el or not link_el:
             continue
@@ -166,22 +174,29 @@ def fetch_offers_for_keyword(page, keyword: str, max_hours: int = 48) -> list[Jo
         url_job = f"https://www.hellowork.com{href}" if href.startswith("/") else href
         offer_id = href.split("/")[-1].replace(".html", "") if href else ""
 
+        if not offer_id or not url_job.startswith("https://www.hellowork.com/"):
+            continue
         # Détection du type de contrat
         card_text_lower = card_text.lower()
         if "cdi" in card_text_lower:
             contract = "CDI"
         elif "cdd" in card_text_lower:
             contract = "CDD"
-        elif any(k in card_text_lower for k in ["stage", "alternance", "apprentissage", "intérim"]):
+        elif any(
+            k in card_text_lower
+            for k in ["stage", "alternance", "apprentissage", "intérim"]
+        ):
             contract = "AUTRE"
         else:
-            contract = "CDI"
+            continue
 
         if not is_recent_indeed_text(posted_text, max_hours=max_hours):
             print(f"  ✗ Filtrée (date : '{posted_text}') : {title} — {company}")
             consecutive_old += 1
             if consecutive_old >= 3:
-                print(f"  ⏹ Arrêt anticipé : {consecutive_old} offres trop vieilles d'affilée")
+                print(
+                    f"  ⏹ Arrêt anticipé : {consecutive_old} offres trop vieilles d'affilée"
+                )
                 break
             continue
         else:
@@ -200,20 +215,24 @@ def fetch_offers_for_keyword(page, keyword: str, max_hours: int = 48) -> list[Jo
             print(f"  ✗ Filtrée (titre) : {title} — {company}")
             continue
 
-        candidates.append({
-            "id": f"hellowork_{offer_id}",
-            "title": title,
-            "company": company,
-            "location": location,
-            "url": url_job,
-            "posted_date": posted_text,
-            "contract": contract,
-        })
+        candidates.append(
+            {
+                "id": f"hellowork_{offer_id}",
+                "title": title,
+                "company": company,
+                "location": location,
+                "url": url_job,
+                "posted_date": posted_text,
+                "contract": contract,
+            }
+        )
 
     print(f"  → {len(candidates)} candidat(e)s après filtrage rapide")
 
     if len(candidates) > MAX_CANDIDATES_TO_CHECK:
-        print(f"  → limite à {MAX_CANDIDATES_TO_CHECK} candidat(e)s vérifié(e)s (les plus récent(e)s)")
+        print(
+            f"  → limite à {MAX_CANDIDATES_TO_CHECK} candidat(e)s vérifié(e)s (les plus récent(e)s)"
+        )
         candidates = candidates[:MAX_CANDIDATES_TO_CHECK]
 
     for c in candidates:
@@ -233,17 +252,19 @@ def fetch_offers_for_keyword(page, keyword: str, max_hours: int = 48) -> list[Jo
 
         print(f"  ✓ Retenue : {c['title']} — {c['company']}")
 
-        offers.append(JobOffer(
-            id=c["id"],
-            title=c["title"],
-            company=c["company"],
-            description=full_text[:2000],
-            url=c["url"],
-            location=c["location"],
-            source="hellowork",
-            posted_date=c["posted_date"],
-            raw_data={},
-        ))
+        offers.append(
+            JobOffer(
+                id=c["id"],
+                title=c["title"],
+                company=c["company"],
+                description=full_text[:2000],
+                url=c["url"],
+                location=c["location"],
+                source="hellowork",
+                posted_date=c["posted_date"],
+                raw_data={},
+            )
+        )
 
     return offers
 
@@ -252,18 +273,24 @@ def fetch_offers(keyword: str, max_hours: int = 48) -> list[JobOffer]:
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(user_agent=HEADERS["User-Agent"])
-        page.route("**/*.{png,jpg,jpeg,gif,svg,woff,woff2}", lambda route: route.abort())
+        page.route(
+            "**/*.{png,jpg,jpeg,gif,svg,woff,woff2}", lambda route: route.abort()
+        )
         offers = fetch_offers_for_keyword(page, keyword, max_hours)
         browser.close()
         return offers
 
 
-def fetch_offers_batch(keywords: list[str], max_hours: int = 48) -> dict[str, list[JobOffer]]:
+def fetch_offers_batch(
+    keywords: list[str], max_hours: int = 48
+) -> dict[str, list[JobOffer]]:
     results = {}
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(user_agent=HEADERS["User-Agent"])
-        page.route("**/*.{png,jpg,jpeg,gif,svg,woff,woff2}", lambda route: route.abort())
+        page.route(
+            "**/*.{png,jpg,jpeg,gif,svg,woff,woff2}", lambda route: route.abort()
+        )
 
         for keyword in keywords:
             results[keyword] = fetch_offers_for_keyword(page, keyword, max_hours)

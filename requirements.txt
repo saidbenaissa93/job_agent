@@ -1,9 +1,4 @@
-requests
-python-dotenv
-playwright
-sentence-transformers
-numpy
-ollama
-streamlit
-beautifulsoup4
-pandas
+python-dotenv>=1.0,<2
+scikit-learn>=1.5,<2
+streamlit>=1.41,<2
+requests>=2.32,<3

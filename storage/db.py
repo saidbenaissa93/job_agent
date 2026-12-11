@@ -1,72 +1,84 @@
+import os
 import sqlite3
-from datetime import datetime, timezone, timedelta
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 
-DB_PATH = "jobs.db"
+from config import ROOT
+
+DB_PATH = ROOT / os.getenv("JOB_DB", "private/jobs.db")
+
 
 @contextmanager
 def get_connection():
-    conn = sqlite3.connect(DB_PATH)
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
     try:
-        yield conn
-        conn.commit()
+        with conn:
+            yield conn
     finally:
         conn.close()
 
+
 def init_db():
     with get_connection() as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS offers (
-                id TEXT PRIMARY KEY,
-                title TEXT,
-                company TEXT,
-                description TEXT,
-                url TEXT,
-                location TEXT,
-                source TEXT,
-                posted_date TEXT,
-                scraped_at TEXT,
-                score REAL,
-                feedback TEXT,
-                notified INTEGER DEFAULT 0
-            )
-        """)
+        conn.execute("""CREATE TABLE IF NOT EXISTS offers (
+            id TEXT PRIMARY KEY, title TEXT, company TEXT, description TEXT, url TEXT,
+            location TEXT, source TEXT, posted_date TEXT, scraped_at TEXT, score REAL,
+            feedback TEXT, notified INTEGER DEFAULT 0)""")
+        conn.execute("CREATE INDEX IF NOT EXISTS last_seen ON offers(scraped_at)")
 
-def save_offers(offers: list) -> int:
-    """Insère les nouvelles offres, ignore les doublons (par id). Retourne le nombre de nouvelles offres."""
-    new_count = 0
-    now_iso = datetime.now(timezone.utc).isoformat()
+
+def save_offers(offers):
+    now = datetime.now(timezone.utc).isoformat()
+    added = 0
     with get_connection() as conn:
         for o in offers:
-            cursor = conn.execute("SELECT 1 FROM offers WHERE id = ?", (o.id,))
-            if cursor.fetchone() is None:
-                conn.execute("""
-                    INSERT INTO offers (id, title, company, description, url, location, source, posted_date, scraped_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (o.id, o.title, o.company, o.description, o.url, o.location, o.source, o.posted_date, now_iso))
-                new_count += 1
-    return new_count
+            if not o.id or not o.title:
+                continue
+            values = (
+                o.title,
+                o.company,
+                o.description or "",
+                o.url,
+                o.location,
+                o.source,
+                o.posted_date,
+                now,
+                o.id,
+            )
+            updated = conn.execute(
+                """UPDATE offers SET title=?, company=?, description=?,
+                url=?, location=?, source=?, posted_date=?, scraped_at=?, score=NULL WHERE id=?""",
+                values,
+            )
+            if not updated.rowcount:
+                conn.execute(
+                    """INSERT INTO offers(title,company,description,url,location,
+                    source,posted_date,scraped_at,id) VALUES (?,?,?,?,?,?,?,?,?)""",
+                    values,
+                )
+                added += 1
+    return added
 
-def get_unscored_offers():
+
+def get_all_offers():
     with get_connection() as conn:
-        cursor = conn.execute("SELECT * FROM offers WHERE score IS NULL")
-        columns = [desc[0] for desc in cursor.description]
-        return [dict(zip(columns, row)) for row in cursor.fetchall()]
+        return [dict(row) for row in conn.execute("SELECT * FROM offers ORDER BY id")]
 
-def delete_old_offers(max_hours: int = 48) -> int:
-    """Supprime les offres dont scraped_at dépasse max_hours. Retourne le nombre supprimé."""
+
+def set_status(offer_id, status):
+    if status not in ("À lire", "Favori", "Candidature envoyée", "Écartée"):
+        raise ValueError("Statut inconnu")
+    with get_connection() as conn:
+        conn.execute("UPDATE offers SET feedback=? WHERE id=?", (status, offer_id))
+
+
+def delete_old_offers(source, max_hours=48):
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=max_hours)).isoformat()
     with get_connection() as conn:
-        cursor = conn.execute("SELECT COUNT(*) FROM offers WHERE scraped_at < ?", (cutoff,))
-        count = cursor.fetchone()[0]
-        conn.execute("DELETE FROM offers WHERE scraped_at < ?", (cutoff,))
-    return count
-
-def get_all_offers(limit: int = 100):
-    with get_connection() as conn:
-        cursor = conn.execute(
-            "SELECT id, title, company, location, score, url, source, posted_date FROM offers "
-            "ORDER BY score DESC NULLS LAST LIMIT ?", (limit,)
-        )
-        columns = [desc[0] for desc in cursor.description]
-        return [dict(zip(columns, row)) for row in cursor.fetchall()]
+        return conn.execute(
+            """DELETE FROM offers WHERE scraped_at < ? AND source=?
+            AND COALESCE(feedback,'À lire')='À lire'""",
+            (cutoff, source),
+        ).rowcount

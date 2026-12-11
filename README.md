@@ -1,102 +1,88 @@
-# 💼 Job Agent — Assistant de veille emploi automatisé
+# Job Agent · Classement explicable d’offres d’emploi
 
-Pipeline automatisé de recherche d'emploi : scraping d'offres, filtrage selon des critères métier, scoring de pertinence par embeddings, et agent conversationnel local (LLM) pour interroger les résultats sans jamais halluciner de données.
+**Quelles offres lire en premier pour un premier poste dans la data ?** Nous avons développé Job Agent en binôme pour comparer des annonces à un profil et comprendre pourquoi certaines remontent dans le classement.
 
-## Fonctionnement en un coup d'œil
+[Saïd Benaissa](https://github.com/saidbenaissa93) et [Mehdi Aït-Mesbah](https://github.com/mehdiaitmesbah)
 
-```
-GitHub Actions (cron, 4x/jour)
-        │
-        ├── Scraping (France Travail API + HelloWork)
-        ├── Filtrage (senior, expérience, secteurs exclus, stage/alternance...)
-        ├── Scoring (embeddings CV ↔ offre + bonus/malus)
-        └── Commit automatique de la base SQLite mise à jour
-        │
-        ▼
-   (en local, à la demande)
-   git pull + Streamlit + Ollama
-        │
-        └── Agent conversationnel (function calling) qui interroge la base
-```
+[Classement en Python](matching/scorer.py) · [Protocole d’évaluation](demo.py) · [Tests](tests/test_job.py) · [Collecteurs](collectors/)
 
-## ✨ Fonctionnalités
+![Aperçu du classement sur douze annonces fictives dans Streamlit](docs/apercu.png)
 
-- **Collecte multi-sources** : API officielle France Travail (OAuth2) et scraping HelloWork (requests/BeautifulSoup en premier, Playwright en secours)
-- **Filtrage intelligent** :
-  - Détection des offres "senior" (titre + description, limites de mots, gestion des négations comme *"pas besoin d'être expert"*)
-  - Extraction du nombre d'années d'expérience demandé (français et anglais, chiffres et nombres écrits en toutes lettres)
-  - Exclusion des stages, alternances, thèses/doctorats
-  - Exclusion de secteurs spécifiques (personnalisable)
-  - Filtre de fraîcheur des offres (48h / 24h selon la source)
-- **Scoring sémantique** : similarité cosinus entre le CV et chaque offre via `sentence-transformers`, avec bonus pour les signaux "junior/débutant" et malus proportionnel au nombre d'années d'expérience demandé
-- **Agent conversationnel local** : Ollama + function calling, interroge la base SQLite via des outils dédiés (jamais de réponse inventée)
-- **Automatisation complète** : GitHub Actions avec cache (pip, modèle d'embeddings, navigateur Playwright) pour des runs rapides, même PC éteint
-- **Interface Streamlit** : chat avec l'agent + tableau de bord filtrable
+## Essayer en local
 
-## 🏗️ Structure du projet
+Avec Python 3.12, depuis la racine du dépôt sur macOS ou Linux, lancer les commandes suivantes.
 
-```
-job-agent/
-├── .github/workflows/scrape.yml   # Workflow GitHub Actions (cron 4x/jour)
-│
-├── collectors/
-│   ├── base.py                    # Structure JobOffer commune aux deux sources
-│   ├── france_travail.py          # Scraper API France Travail (OAuth2)
-│   └── hellowork.py                # Scraper HelloWork (requests/BeautifulSoup + Playwright en secours)
-│
-├── processing/
-│   ├── filters.py                 # Filtres métier : senior, expérience, mots-clés/secteurs exclus
-│   └── recency.py                 # Filtre de fraîcheur des offres
-│
-├── matching/
-│   ├── embeddings.py              # Modèle de similarité sémantique (sentence-transformers)
-│   └── scorer.py                  # Calcul des scores de pertinence + bonus/malus
-│
-├── storage/
-│   └── db.py                      # Opérations SQLite (insertion, lecture, purge)
-│
-├── agent/
-│   └── tools.py                   # Outils exposés à l'agent Ollama (function calling)
-│
-├── config.py                      # Profil de recherche, mots-clés, CV, exclusions
-├── main.py                        # Orchestration du scraping (les deux sources)
-├── refresh.py                     # Point d'entrée du workflow (scraping + scoring)
-├── app.py                         # Interface Streamlit (chat + dashboard)
-├── clean_db.py                    # Nettoyage manuel de la base selon les filtres actuels
-├── start_app.bat                  # Lancement rapide (pull + activation venv + Streamlit)
-├── jobs.db                        # Base SQLite, mise à jour automatiquement
-└── requirements.txt
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
 ```
 
-## 💬 Exemples de questions à l'agent
+Sous Windows, créer le même environnement avec `py -3.12 -m venv .venv`, installer les dépendances avec `.venv\Scripts\python.exe -m pip install -r requirements.txt`, puis ouvrir `start_app.bat`.
 
-- *"Montre-moi les 5 meilleures offres"*
-- *"Cherche des offres Data Engineer à Paris"*
-- *"Combien d'offres as-tu en base ?"*
+La démo fonctionne hors ligne après installation. Choisir **Data Scientist**, **Data Engineer** ou **Data Analyst** et ouvrir *Pourquoi ce score ?*. Comparer la première offre avant et après un changement de profil. Filtrer par ville, entreprise ou compétence, enregistrer un favori et exporter la sélection au format CSV. Les statuts de démonstration disparaissent en fin de session. La sélection locale utilise SQLite.
 
-## ⚠️ Limites connues
+## Du texte au classement
 
-- La base SQLite est committée directement dans Git : simple à mettre en place, mais pas une vraie base partagée (pas de gestion de concurrence, historique qui grossit avec les commits automatiques). Une évolution possible serait de migrer vers PostgreSQL hébergé.
-- Le scraping HelloWork dépend de la structure HTML du site, qui peut changer et casser les sélecteurs.
-- Le filtrage par règles/regex reste heuristique : certains faux positifs/négatifs restent possibles malgré les nombreux correctifs (négations, accents, limites de mots).
+1. Les [collecteurs](collectors/) convertissent les annonces vers un format commun. Les [règles métier](processing/filters.py) examinent le contrat, l’intitulé, les secteurs exclus et l’expérience minimale détectée en français ou en anglais.
+2. [SQLite](storage/db.py) actualise les offres par identifiant, conserve leur statut et retire les offres non suivies absentes depuis plus de 48 h après une collecte non vide de la même source.
+3. [Scikit-learn](matching/scorer.py) pondère les mots et les paires de mots avec TF-IDF. Le corpus inclut le profil et les annonces, dont le titre est répété pour renforcer son poids. La similarité cosinus mesure la proximité lexicale.
+4. Streamlit recalcule le classement avant les filtres d’affichage. Les contributions sont visibles pour chaque offre. Aucune candidature n’est envoyée.
 
-## 🛠️ Stack technique
+| Composante | Points |
+|---|---:|
+| Proximité TF-IDF | 40 maximum |
+| Part des compétences du référentiel présentes dans le profil et retrouvées dans l’offre | 30 maximum |
+| Intitulé cible présent dans le titre | 20 |
+| Mention junior dans le titre ou signal débutant ailleurs | 10 ou 5 |
+| Expérience minimale détectée | −5 par an, jusqu’à −20 |
 
-**Langage** : Python
+En mode sémantique, 20 des 40 points de texte sont attribués à la similarité cosinus positive des embeddings multilingues MiniLM. Le résultat est borné entre 0 et 100. Les poids sont définis à la main. Le score dépend du corpus et ne prédit aucune probabilité de recrutement.
 
-**IA / Machine Learning** : Ollama (Qwen2.5), function calling, sentence-transformers (embeddings), similarité cosinus
+## Le score combiné améliore-t-il les premiers résultats ?
 
-**Data collection** : requests, BeautifulSoup, Playwright, API REST (OAuth2)
+```bash
+python demo.py
+python -m unittest discover -s tests -v
+```
 
-**Stockage** : SQLite
+Le jeu de démonstration contient 12 annonces fictives et trois profils, avec une liste de pertinence binaire par profil dans [demo.py](demo.py). La précision à 3 mesure la proportion d’offres pertinentes parmi les trois premières. Le nDCG à 5 donne davantage de poids aux premières positions et normalise la mesure par rapport au classement idéal.
 
-**Interface** : Streamlit
+| Profil | Précision à 3 TF-IDF | Précision à 3 combinée | nDCG à 5 TF-IDF | nDCG à 5 combiné |
+|---|---:|---:|---:|---:|
+| Data Scientist | 1,000 | 1,000 | 0,983 | 1,000 |
+| Data Engineer | 1,000 | 1,000 | 1,000 | 1,000 |
+| Data Analyst | 1,000 | 0,667 | 1,000 | 0,967 |
 
-**Automatisation / CI** : GitHub Actions (cron, cache de dépendances)
+Le score combiné change peu le classement pour la science des données et fait sortir une offre pertinente du top 3 pour le profil analyste. Ces exemples servent à repérer les régressions. Pour estimer le gain réel, il faudrait annoter des offres indépendantes, régler les poids sur un premier ensemble et évaluer sur une période ultérieure. MiniLM reste à comparer sur ces mêmes données.
 
-## 👥 Auteurs
+## Utiliser ses propres offres
 
-Projet réalisé en collaboration par :
+Copier `.env.example` vers `.env` et renseigner localement les deux identifiants France Travail. Le texte du profil peut rester générique ou provenir d’un fichier texte UTF-8 indiqué dans `JOB_CV`, par exemple `private/cv.txt`. Conserver les fichiers privés en dehors des commits.
 
-- [Saïd Benaissa](https://github.com/saidbenaissa93)
-- [Mehdi Aït-Mesbah](https://github.com/mehdiaitmesbah)
+```bash
+python refresh.py --titles "Data Scientist" "Data Analyst"
+python -m streamlit run app.py
+```
+
+Choisir **Base locale**. Pour réutiliser une sauvegarde de l’ancienne base, en copier une version dans `private/jobs.db` avant le premier lancement. En local, le statut est partagé entre les profils de cette base. Les liens peuvent expirer et les annonces conservées ne sont pas nécessairement encore ouvertes.
+
+### Modules facultatifs
+
+```bash
+python -m pip install -r requirements-extra.txt
+python -m playwright install chromium
+python refresh.py --sources hellowork wttj --titles "Data Scientist"
+```
+
+- **Collecte web** — Utiliser les sources autorisées. Les sélecteurs HTML, contrats et dates peuvent manquer. Les règles peuvent écarter des annonces pertinentes. Des doublons entre plateformes restent possibles. Une recherche ciblée ne renouvelle que les offres qu’elle retrouve.
+- **MiniLM** — Cocher l’option dans l’interface ou ajouter `--semantic` à la collecte. Les poids sont téléchargés au premier usage. Les longs textes peuvent être tronqués.
+- **Ollama** — Avec le service local sur le port 11434 et le modèle `qwen2.5:7b` disponible, poser une question dans l’onglet Assistant local. Le modèle reçoit la question et propose des filtres. Python applique ces filtres aux lignes affichées. Une mauvaise interprétation reste possible. Les outils sont en lecture seule.
+- **Maintenance** — `python clean_db.py` liste les annonces à réexaminer. L’option `--apply` les marque comme écartées.
+
+## Automatisation et confidentialité
+
+Le [workflow GitHub Actions](.github/workflows/scrape.yml) exécute les tests et la comparaison sur les pull requests et les mises à jour de main. La collecte France Travail est facultative. Pour l’activer, configurer les secrets FT_CLIENT_ID et FT_CLIENT_SECRET et la variable ENABLE_FT à true. Elle peut être lancée manuellement ou à 7 h, 12 h, 17 h et 21 h UTC. Seul un bilan est conservé dans les journaux. La base temporaire ne se synchronise pas avec le poste local. Pour alimenter sa propre base, lancer refresh.py localement.
+
+L’application est prévue pour une seule personne sur sa machine. Éviter de déployer publiquement une instance reliée à un profil ou à une base privés.
