@@ -9,7 +9,7 @@ if __name__ == "__main__":
         "--sources",
         nargs="+",
         choices=["france_travail", "hellowork", "wttj"],
-        default=["france_travail"],
+        default=["france_travail", "hellowork", "wttj"],
     )
     parser.add_argument("--titles", nargs="+")
     parser.add_argument("--semantic", action="store_true")
