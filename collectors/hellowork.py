@@ -130,6 +130,7 @@ def fetch_offers_for_keyword(page, keyword: str, max_hours: int = 48) -> list[Jo
     url = f"{SEARCH_URL}?k={quote(keyword)}&st=date&d=h"
     page.goto(url, timeout=30000)
     page.wait_for_timeout(2000)
+    print(f"  🔎 Debug HW | URL={page.url} | Titre={page.title()}")
 
     try:
         cookie_button = page.query_selector("text=Continuer sans accepter")
