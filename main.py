@@ -22,7 +22,7 @@ def collect(source, titles):
         raise ValueError(source)
 
 
-def run(sources=("france_travail",), titles=None):
+def run(sources=("france_travail", "hellowork", "wttj"), titles=None):
     init_db()
     completed = 0
     for source in sources:
