@@ -47,11 +47,11 @@ jobs:
 
       - name: Installer Playwright (navigateurs + dépendances système)
         if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: playwright install --with-deps
+        run: python -m playwright install --with-deps
 
       - name: Installer dépendances système Playwright (si cache hit)
         if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: playwright install-deps
+        run: python -m playwright install-deps
 
       - name: Installer Xvfb pour l'écran virtuel
         run: sudo apt-get update && sudo apt-get install -y xvfb
